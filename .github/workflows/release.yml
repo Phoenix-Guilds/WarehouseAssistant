@@ -18,9 +18,23 @@ jobs:
 
           zip -r WarehouseAssistant.zip WarehouseAssistant
 
+      - name: Generate release notes from changelog
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          header="## [$version]"
+          awk -v header="$header" '
+            ($0 == header || index($0, header " - ") == 1) { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+            END { if (!found) exit 1 }
+          ' CHANGELOG.md > release-notes.md
+          test -s release-notes.md
+
       - name: Upload Release Asset
         uses: softprops/action-gh-release@v1
         with:
           files: WarehouseAssistant.zip
+          body_path: release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

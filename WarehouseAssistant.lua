@@ -1,42 +1,41 @@
--- Таблица с персонажами по аккаунтам из файла Data.lua
 local accountCharacters = WA_AccountCharacters
 
--- Цвета: мягкий серый для неактивной кнопки и яркий зелёный для активной
 local COLORS = {
-    disabled = {0.5, 1, 0.5, 1}, -- Зеленый для неактивных
-    enabled = {1, 0, 0, 1}, -- Красный для активных
-    background = {0, 0, 0, 0.8}, -- Фон
+    disabled = {0.15, 0.18, 0.22, 1},
+    enabled = {0.75, 0.08, 0.08, 1},
+    background = {0.06, 0.08, 0.11, 0.94},
+    border = {0.38, 0.43, 0.5, 1},
+    text = {0.9, 0.92, 0.95, 1},
 }
 
--- Фрейм для UI
 local frame = CreateFrame("Frame", "WarehouseAssistantFrame", UIParent)
 frame:SetSize(280, 120)
 frame:SetPoint("CENTER")
 frame:SetBackdrop({
     bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-    tile = true, tileSize = 16, edgeSize = 16,
-    insets = {left = 4, right = 4, top = 4, bottom = 4}
+    edgeFile = "Interface\\Buttons\\WHITE8x8",
+    tile = true, tileSize = 16, edgeSize = 1,
+    insets = {left = 1, right = 1, top = 1, bottom = 1}
 })
 frame:SetBackdropColor(unpack(COLORS.background))
+frame:SetBackdropBorderColor(unpack(COLORS.border))
 frame:EnableMouse(true)
 frame:SetMovable(true)
 frame:RegisterForDrag("LeftButton")
 frame:SetScript("OnDragStart", frame.StartMoving)
 frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
 
--- Кнопка сворачивания
 local toggleButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-toggleButton:SetSize(20, 20)
-toggleButton:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -5, -5)
-toggleButton:SetText("_")
+toggleButton:SetSize(18, 18)
+toggleButton:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -5, -4)
+toggleButton:SetText("-")
 
--- Состояние сворачивания
+frame.buttons = {}
 local isCollapsed = false
 local function ToggleFrame()
     if isCollapsed then
         frame:SetHeight(120)
-        toggleButton:SetText("_")
+        toggleButton:SetText("-")
         for _, button in pairs(frame.buttons) do
             button:Show()
         end
@@ -49,55 +48,130 @@ local function ToggleFrame()
     end
     isCollapsed = not isCollapsed
 end
-
 toggleButton:SetScript("OnClick", ToggleFrame)
 
--- Кнопки для аккаунтов
-frame.buttons = {}
-local function CreateButton(parent, account, position)
+local function CreateButton(parent, account, label, width, x, y, showTooltip, showOnlineName)
     local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    button:SetSize(40, 40)
-    button:SetPoint("LEFT", (position - 1) * 50 + 20, 0)
-    button:SetText(account)
-
+    button:SetSize(width, 24)
+    button:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    button:SetText(label)
+    if showOnlineName then
+        button:SetNormalFontObject("GameFontNormalSmall")
+        button:SetHighlightFontObject("GameFontNormalSmall")
+        button:SetDisabledFontObject("GameFontNormalSmall")
+    end
+    button.account = account
+    button.label = label
+    button.showOnlineName = showOnlineName
     button:SetBackdrop({bgFile = "Interface\\Buttons\\WHITE8x8"})
     button:SetBackdropColor(unpack(COLORS.disabled))
-    
-    button:SetScript("OnEnter", function()
-        local tooltip = GameTooltip
-        tooltip:SetOwner(button, "ANCHOR_RIGHT")
-        tooltip:AddLine("Персонажи аккаунта " .. account)
-        local characters = accountCharacters[account]
-        for _, character in ipairs(characters) do
-            if character == button.characterOnline then
-                tooltip:AddLine(character, 0, 1, 0)
-            else
-                tooltip:AddLine(character, 1, 1, 1)
+    button:GetFontString():SetTextColor(unpack(COLORS.text))
+
+    if showTooltip then
+        button:SetScript("OnEnter", function()
+            local tooltip = GameTooltip
+            tooltip:SetOwner(button, "ANCHOR_RIGHT")
+            tooltip:AddLine("Персонажи аккаунта " .. account)
+            for _, character in ipairs(accountCharacters[account]) do
+                if character == button.characterOnline then
+                    tooltip:AddLine(character, 0, 1, 0)
+                else
+                    tooltip:AddLine(character, 1, 1, 1)
+                end
             end
-        end
-        tooltip:Show()
-    end)
-    button:SetScript("OnLeave", function()
-        GameTooltip:Hide()
-    end)
+            tooltip:Show()
+        end)
+        button:SetScript("OnLeave", function()
+            GameTooltip:Hide()
+        end)
+    end
 
     return button
 end
 
--- UI элементы для аккаунтов
-for i, account in ipairs({"01", "02", "03", "04", "05"}) do
-    frame.buttons[account] = CreateButton(frame, account, i)
+local warehouseAccounts = {"01", "02", "03", "04", "05"}
+local warehouseButtonWidth = 44
+local specialButtonWidth = 82
+local specialButtonGap = 8
+local specialRowWidth = 3 * specialButtonWidth + 2 * specialButtonGap
+local warehouseGap = (specialRowWidth - #warehouseAccounts * warehouseButtonWidth) / (#warehouseAccounts - 1)
+local warehouseLeft = (280 - specialRowWidth) / 2
+for i, account in ipairs(warehouseAccounts) do
+    local x = warehouseLeft + (i - 1) * (warehouseButtonWidth + warehouseGap)
+    local button = CreateButton(frame, account, account, warehouseButtonWidth, x, -53, true, false)
+    button:RegisterForClicks("LeftButtonUp")
+    button:SetScript("OnClick", function(self)
+        SendChatMessage("На " .. self.label, "OFFICER")
+    end)
+    frame.buttons[account] = button
 end
 
--- Проверка онлайна персонажей через гильдейский список
+local function AddSpecialButtons(group, y)
+    local buttonWidth = specialButtonWidth
+    local gap = specialButtonGap
+    local rowWidth = #group * buttonWidth + (#group - 1) * gap
+    local left = (280 - rowWidth) / 2
+
+    for i, accountInfo in ipairs(group) do
+        local x = left + (i - 1) * (buttonWidth + gap)
+        local button = CreateButton(
+            frame,
+            accountInfo.account,
+            accountInfo.character,
+            buttonWidth,
+            x,
+            y,
+            false,
+            true
+        )
+        button.chatName = accountInfo.chatName
+        button:RegisterForClicks("LeftButtonUp")
+        button:SetScript("OnClick", function(self)
+            SendChatMessage("На " .. self.chatName, "OFFICER")
+        end)
+        frame.buttons[accountInfo.account] = button
+    end
+end
+
+AddSpecialButtons(WA_SpecialAccountCharacters.craft, -24)
+AddSpecialButtons(WA_SpecialAccountCharacters.farm, -82)
+
+local function FindOnlineCharacter(characters, guildMembers)
+    for _, characterName in ipairs(characters) do
+        if guildMembers[characterName] then
+            return characterName
+        end
+    end
+end
+
+local function UpdateButton(button, characters, guildMembers)
+    local characterOnline = FindOnlineCharacter(characters, guildMembers)
+    button.characterOnline = characterOnline
+
+    if characterOnline then
+        button:SetBackdropColor(unpack(COLORS.enabled))
+    else
+        button:SetBackdropColor(unpack(COLORS.disabled))
+    end
+
+    if button.showOnlineName then
+        button:SetText(characterOnline or button.label)
+        if characterOnline then
+            button:GetFontString():SetTextColor(0, 1, 0)
+        else
+            button:GetFontString():SetTextColor(unpack(COLORS.text))
+        end
+    end
+end
+
 local function CheckGuildRoster()
-    if not IsInGuild() then 
-        return false 
+    if not IsInGuild() then
+        return false
     end
 
     GuildRoster()
     local guildMembers = {}
-    
+
     for i = 1, GetNumGuildMembers() do
         local name, _, _, _, _, _, _, _, isOnline = GetGuildRosterInfo(i)
         if isOnline then
@@ -105,29 +179,18 @@ local function CheckGuildRoster()
             guildMembers[cleanedName] = true
         end
     end
-    
-    -- Проверяем статусы аккаунтов
-    for account, characters in pairs(accountCharacters) do
-        local characterOnline = nil
-        for _, characterName in ipairs(characters) do
-            if guildMembers[characterName] then
-                characterOnline = characterName
-                break
-            end
-        end
 
-        local button = frame.buttons[account]
-        if characterOnline then
-            button:SetBackdropColor(unpack(COLORS.enabled))
-            button.characterOnline = characterOnline
-        else
-            button:SetBackdropColor(unpack(COLORS.disabled))
-            button.characterOnline = nil
+    for _, account in ipairs(warehouseAccounts) do
+        UpdateButton(frame.buttons[account], accountCharacters[account], guildMembers)
+    end
+
+    for _, group in ipairs({WA_SpecialAccountCharacters.craft, WA_SpecialAccountCharacters.farm}) do
+        for _, accountInfo in ipairs(group) do
+            UpdateButton(frame.buttons[accountInfo.account], {accountInfo.character}, guildMembers)
         end
     end
 end
 
--- Регистрация событий
 frame:RegisterEvent("GUILD_ROSTER_UPDATE")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 
@@ -137,7 +200,6 @@ frame:SetScript("OnEvent", function(self, event, ...)
     end
 end)
 
--- Таймер для проверки (в секундах)
 local CHECK_INTERVAL = 1
 local lastUpdate = 0
 
@@ -149,6 +211,5 @@ frame:SetScript("OnUpdate", function(self, elapsed)
     end
 end)
 
--- Ручная проверка через команду
 SLASH_WAREHOUSE1 = "/wh"
 SlashCmdList["WAREHOUSE"] = CheckGuildRoster

@@ -5,3 +5,16 @@ WA_AccountCharacters = {
     ["04"] = {"Мензурочка", "Бумажная", "Крошшерный", "Тернистая", "Красочка", "Карточка", "Свитковый", "Царапучка", "Ларец"},  
     ["05"] = {"Складочка", "Приёмка", "Принимающий", "Забирающий", "Принимаю", "Приму"},  
 }
+
+WA_SpecialAccountCharacters = {
+    craft = {
+        {account = "HkCraft01", character = "Швеечка", chatName = "Швеечку"},
+        {account = "HkCraft02", character = "Кузнечка", chatName = "Кузнечку"},
+        {account = "HkCraft03", character = "Каллиграфия", chatName = "Каллиграфию"},
+    },
+    farm = {
+        {account = "HkFarm01", character = "Собирающий", chatName = "Собирающего"},
+        {account = "HkFarm02", character = "Фармуня", chatName = "Фармуню"},
+        {account = "HkFarm03", character = "Фармуся", chatName = "Фармусю"},
+    },
+}
