@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to publish (for example v2.1.15)
+        description: Existing tag to publish (for example v2.1.16)
         required: true
         type: string
 
@@ -25,7 +25,7 @@ jobs:
       - name: Create Archive
         run: |
           mkdir WarehouseAssistant
-          cp -r *.toc *.lua *.xml *.md Media Fonts WarehouseAssistant/ 2>/dev/null || :
+          cp -r *.toc *.lua *.xml *.md *.tga Media Fonts WarehouseAssistant/ 2>/dev/null || :
 
           zip -r WarehouseAssistant.zip WarehouseAssistant
 
