@@ -80,6 +80,7 @@ local function CreateButton(parent, account, label, width, x, y, showTooltip, sh
     button.account = account
     button.label = label
     button.showOnlineName = showOnlineName
+    button.pendingOwners = {}
     button:SetNormalTexture("")
     button:SetPushedTexture("")
     button:SetHighlightTexture("Interface\\Buttons\\WHITE8x8")
@@ -114,6 +115,23 @@ local function SetButtonColor(button, color)
     button.colorBackground.texture:SetVertexColor(unpack(color))
 end
 
+local function RefreshPendingButton(button, restartBlink)
+    local hasPendingOwner = button.pendingLocal or next(button.pendingOwners) ~= nil
+    button.pending = hasPendingOwner and true or false
+
+    if button.characterOnline then
+        SetButtonColor(button, COLORS.enabled)
+    elseif button.pending then
+        if restartBlink or not button.blinkElapsed then
+            button.blinkElapsed = 0
+            button.blinkBright = false
+        end
+        SetButtonColor(button, button.blinkBright and COLORS.pendingB or COLORS.pendingA)
+    else
+        SetButtonColor(button, COLORS.disabled)
+    end
+end
+
 local warehouseAccounts = {"01", "02", "03", "04", "05"}
 local warehouseButtonWidth = 36
 local specialButtonGap = 12
@@ -121,7 +139,7 @@ local specialRowWidth = 262
 local specialButtonWidth = (specialRowWidth - 2 * specialButtonGap) / 3
 local warehouseGap = (specialRowWidth - #warehouseAccounts * warehouseButtonWidth) / (#warehouseAccounts - 1)
 local warehouseLeft = (280 - specialRowWidth) / 2
-local pendingButton
+local localPendingButton
 local hasOfficerChatAccess = false
 WarehouseAssistantCharDB = WarehouseAssistantCharDB or {}
 local pendingStateSync
@@ -133,19 +151,20 @@ local function ClearSavedPendingAccount()
 end
 
 local function BroadcastPendingState(action, account)
-    if hasOfficerChatAccess and IsInGuild() and SendAddonMessage then
+    local owner = UnitName("player")
+    if hasOfficerChatAccess and IsInGuild() and owner and SendAddonMessage then
         -- Addon sync must never prevent the actual officer-chat command from being sent.
-        pcall(SendAddonMessage, ADDON_MESSAGE_PREFIX, action .. ":" .. account, "GUILD")
+        pcall(SendAddonMessage, ADDON_MESSAGE_PREFIX, action .. ":" .. owner .. ":" .. account, "GUILD")
     end
 end
 
 local function BeginPendingStateSync()
-    if pendingButton then
-        pendingButton.pending = false
-        pendingButton.pendingRemote = false
-        SetButtonColor(pendingButton, COLORS.disabled)
-        pendingButton = nil
+    for _, button in pairs(frame.buttons) do
+        button.pendingLocal = false
+        button.pendingOwners = {}
+        RefreshPendingButton(button)
     end
+    localPendingButton = nil
 
     if not hasOfficerChatAccess or not IsInGuild() then
         ClearSavedPendingAccount()
@@ -157,7 +176,9 @@ local function BeginPendingStateSync()
     pendingStateSync = {
         token = token,
         candidate = WarehouseAssistantCharDB.pendingAccount,
+        candidateConfirmed = false,
         responses = {},
+        liveStates = {},
         elapsed = 0,
     }
     if SendAddonMessage then
@@ -172,55 +193,47 @@ local function FinishPendingStateSync()
     end
     pendingStateSync = nil
 
-    local account
-    local restoredLocalRequest = false
-    if sync.liveAccount then
-        if sync.liveAccount ~= "NONE" then
-            account = sync.liveAccount
-            restoredLocalRequest = account == sync.candidate
-        end
-    elseif sync.candidate and sync.responses[sync.candidate] then
-        account = sync.candidate
-        restoredLocalRequest = true
-    else
-        for responseAccount in pairs(sync.responses) do
-            if responseAccount ~= "NONE" then
-                account = responseAccount
-                break
+    local localOwner = UnitName("player")
+    local recoveredLocalAccount = sync.candidateConfirmed and sync.candidate or nil
+    for owner, response in pairs(sync.responses) do
+        if response.account ~= "NONE" and frame.buttons[response.account] then
+            if owner == localOwner and response.account == sync.candidate then
+                recoveredLocalAccount = response.account
+            elseif owner ~= localOwner then
+                frame.buttons[response.account].pendingOwners[owner] = true
             end
         end
     end
 
-    if not restoredLocalRequest then
-        ClearSavedPendingAccount()
+    for owner, account in pairs(sync.liveStates) do
+        for _, button in pairs(frame.buttons) do
+            button.pendingOwners[owner] = nil
+            if owner == localOwner then
+                button.pendingLocal = false
+            end
+        end
+        if owner == localOwner then
+            recoveredLocalAccount = nil
+        end
+        if account ~= "NONE" and frame.buttons[account] then
+            if owner == localOwner and account == sync.candidate then
+                recoveredLocalAccount = account
+            elseif owner ~= localOwner then
+                frame.buttons[account].pendingOwners[owner] = true
+            end
+        end
+    end
+
+    if recoveredLocalAccount then
+        localPendingButton = frame.buttons[recoveredLocalAccount]
+        localPendingButton.pendingLocal = true
+        WarehouseAssistantCharDB.pendingAccount = recoveredLocalAccount
     else
-        WarehouseAssistantCharDB.pendingAccount = account
-    end
-
-    local button = account and frame.buttons[account]
-    if not button then
-        return
-    end
-
-    if pendingButton and pendingButton ~= button then
-        pendingButton.pending = false
-        pendingButton.pendingRemote = false
-        SetButtonColor(pendingButton, COLORS.disabled)
-    end
-
-    if button.characterOnline then
-        button.pending = false
-        button.pendingRemote = false
-        pendingButton = nil
         ClearSavedPendingAccount()
-        SetButtonColor(button, COLORS.enabled)
-    else
-        button.pending = true
-        button.pendingRemote = not restoredLocalRequest
-        button.blinkElapsed = 0
-        button.blinkBright = false
-        button.pendingCancelName = button.chatName or button.label
-        pendingButton = button
+    end
+
+    for _, button in pairs(frame.buttons) do
+        RefreshPendingButton(button, button.pending)
     end
 end
 
@@ -234,13 +247,13 @@ local function UpdateOfficerChatAccess()
         hasOfficerChatAccess = canListenOfficerChat and canSpeakOfficerChat or false
     end
 
-    if not hasOfficerChatAccess and pendingButton then
-        pendingButton.pending = false
-        pendingButton.pendingRemote = false
-        SetButtonColor(pendingButton, COLORS.disabled)
-        pendingButton = nil
-    end
     if not hasOfficerChatAccess then
+        localPendingButton = nil
+        for _, button in pairs(frame.buttons) do
+            button.pendingLocal = false
+            button.pendingOwners = {}
+            RefreshPendingButton(button)
+        end
         ClearSavedPendingAccount()
         pendingStateSync = nil
     end
@@ -256,26 +269,28 @@ local function HandleAccountClick(button, cancelName, destinationName)
         return
     end
 
+    if next(button.pendingOwners) and localPendingButton ~= button then
+        return
+    end
+
     pendingStateSync = nil
 
-    local previousButton = pendingButton
+    local previousButton = localPendingButton
     local message
 
     if previousButton and previousButton ~= button then
-        previousButton.pending = false
-        previousButton.pendingRemote = false
-        SetButtonColor(previousButton, COLORS.disabled)
+        previousButton.pendingLocal = false
+        RefreshPendingButton(previousButton)
+        BroadcastPendingState("CLEAR", previousButton.account)
         message = "Отмена захода на " .. previousButton.pendingCancelName .. "! Захожу на " .. destinationName
     else
         message = "На " .. cancelName
     end
 
-    button.pending = true
-    button.pendingRemote = false
-    button.blinkElapsed = 0
-    button.blinkBright = false
+    button.pendingLocal = true
+    RefreshPendingButton(button, true)
     button.pendingCancelName = cancelName
-    pendingButton = button
+    localPendingButton = button
     WarehouseAssistantCharDB.pendingAccount = button.account
 
     SendChatMessage(message, "OFFICER")
@@ -284,17 +299,13 @@ local function HandleAccountClick(button, cancelName, destinationName)
 end
 
 local function HandleButtonMouseClick(button, mouseButton, cancelName, destinationName)
-    if button.pending and button.pendingRemote then
-        return
-    end
-
     if mouseButton == "RightButton" then
-        if hasOfficerChatAccess and pendingButton == button then
-            button.pending = false
-            pendingButton = nil
+        if hasOfficerChatAccess and localPendingButton == button then
+            button.pendingLocal = false
+            localPendingButton = nil
             ClearSavedPendingAccount()
             pendingStateSync = nil
-            SetButtonColor(button, COLORS.disabled)
+            RefreshPendingButton(button)
             SendChatMessage("Отмена захода на " .. button.pendingCancelName, "OFFICER")
             BroadcastPendingState("CLEAR", button.account)
         end
@@ -358,22 +369,14 @@ local function UpdateButton(button, characters, guildMembers)
     button.characterOnline = characterOnline
 
     if characterOnline then
-        local wasRemotePending = button.pendingRemote
-        button.pending = false
-        button.pendingRemote = false
-        if pendingButton == button then
-            pendingButton = nil
-            if not wasRemotePending then
-                ClearSavedPendingAccount()
-            end
+        if localPendingButton == button then
+            button.pendingLocal = false
+            localPendingButton = nil
+            ClearSavedPendingAccount()
             BroadcastPendingState("CLEAR", button.account)
         end
-        SetButtonColor(button, COLORS.enabled)
-    else
-        if not button.pending then
-            SetButtonColor(button, COLORS.disabled)
-        end
     end
+    RefreshPendingButton(button)
 
     if button.showOnlineName then
         button:SetText(characterOnline or button.label)
@@ -450,62 +453,67 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
         local queryToken = message:match("^QUERY:(%d+)$")
         if queryToken then
-            local account = pendingButton and pendingButton.account or "NONE"
+            local activeOwners = {}
+            local localOwner = UnitName("player")
+            for account, button in pairs(frame.buttons) do
+                if button.pendingLocal and localOwner then
+                    activeOwners[localOwner] = account
+                end
+                for owner in pairs(button.pendingOwners) do
+                    activeOwners[owner] = account
+                end
+            end
             if SendAddonMessage then
-                pcall(SendAddonMessage, ADDON_MESSAGE_PREFIX, "STATE:" .. queryToken .. ":" .. account, "GUILD")
+                for owner, account in pairs(activeOwners) do
+                    pcall(SendAddonMessage, ADDON_MESSAGE_PREFIX, "STATE:" .. queryToken .. ":" .. owner .. ":" .. account, "GUILD")
+                end
             end
             return
         end
 
-        local stateToken, stateAccount = message:match("^STATE:(%d+):([%w]+)$")
+        local stateToken, stateOwner, stateAccount = message:match("^STATE:(%d+):([^:]+):([%w%d]+)$")
         if stateToken and pendingStateSync and stateToken == pendingStateSync.token then
-            pendingStateSync.responses[stateAccount] = true
+            if stateOwner == UnitName("player") and stateAccount == pendingStateSync.candidate then
+                pendingStateSync.candidateConfirmed = true
+            end
+            local ownerIsSender = stateOwner == senderName
+            local previousResponse = pendingStateSync.responses[stateOwner]
+            if not previousResponse or (ownerIsSender and not previousResponse.authoritative) or ownerIsSender == previousResponse.authoritative then
+                pendingStateSync.responses[stateOwner] = {
+                    account = stateAccount,
+                    authoritative = ownerIsSender,
+                }
+            end
             return
         end
 
-        local action, account = message:match("^(%u+):([%w%d]+)$")
-        local button = account and frame.buttons[account]
-        if not button then
+        local action, owner, account = message:match("^(%u+):([^:]+):([%w%d]+)$")
+        if not action or not account or not frame.buttons[account] then
+            return
+        end
+        if owner == UnitName("player") then
             return
         end
 
-        if action == "SET" then
+        if action == "SET" or action == "CLEAR" then
             if pendingStateSync then
-                pendingStateSync.liveAccount = account
+                pendingStateSync.liveStates[owner] = action == "SET" and account or "NONE"
             end
-            if not pendingStateSync then
-                ClearSavedPendingAccount()
+            local affectedButtons = {}
+            for _, pendingOwnerButton in pairs(frame.buttons) do
+                if pendingOwnerButton.pendingOwners[owner] then
+                    pendingOwnerButton.pendingOwners[owner] = nil
+                    affectedButtons[pendingOwnerButton] = true
+                end
             end
-            if pendingButton then
-                pendingButton.pending = false
-                pendingButton.pendingRemote = false
-                SetButtonColor(pendingButton, COLORS.disabled)
+            local targetButton = frame.buttons[account]
+            if action == "SET" then
+                targetButton.pendingOwners[owner] = true
+                affectedButtons[targetButton] = true
             end
-            if not button.characterOnline then
-                button.pending = true
-                button.pendingRemote = true
-                button.blinkElapsed = 0
-                button.blinkBright = false
-                button.pendingCancelName = button.chatName or button.label
-                pendingButton = button
-            else
-                button.pending = false
-                button.pendingRemote = false
-                pendingButton = nil
-                SetButtonColor(button, COLORS.enabled)
+            for pendingOwnerButton in pairs(affectedButtons) do
+                RefreshPendingButton(pendingOwnerButton)
             end
-        elseif action == "CLEAR" and pendingButton == button then
-            if pendingStateSync then
-                pendingStateSync.liveAccount = "NONE"
-            else
-                ClearSavedPendingAccount()
-            end
-            button.pending = false
-            button.pendingRemote = false
-            pendingButton = nil
-            SetButtonColor(button, COLORS.disabled)
-        elseif action == "CLEAR" and pendingStateSync and pendingStateSync.candidate == account then
-            pendingStateSync.liveAccount = "NONE"
         end
     elseif event == "PLAYER_LOGOUT" then
         pendingStateNeedsSync = true
@@ -521,7 +529,7 @@ frame:SetScript("OnUpdate", function(self, elapsed)
     end
 
     for _, button in pairs(self.buttons) do
-        if button.pending then
+        if button.pending and not button.characterOnline then
             button.blinkElapsed = (button.blinkElapsed or 0) + elapsed
             if button.blinkElapsed >= 0.45 then
                 button.blinkElapsed = button.blinkElapsed - 0.45
