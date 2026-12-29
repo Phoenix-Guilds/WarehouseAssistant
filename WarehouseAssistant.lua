@@ -123,12 +123,104 @@ local warehouseGap = (specialRowWidth - #warehouseAccounts * warehouseButtonWidt
 local warehouseLeft = (280 - specialRowWidth) / 2
 local pendingButton
 local hasOfficerChatAccess = false
+WarehouseAssistantCharDB = WarehouseAssistantCharDB or {}
+local pendingStateSync
+local pendingStateNeedsSync = true
 local ADDON_MESSAGE_PREFIX = "WarehouseAssist"
+
+local function ClearSavedPendingAccount()
+    WarehouseAssistantCharDB.pendingAccount = nil
+end
 
 local function BroadcastPendingState(action, account)
     if hasOfficerChatAccess and IsInGuild() and SendAddonMessage then
         -- Addon sync must never prevent the actual officer-chat command from being sent.
         pcall(SendAddonMessage, ADDON_MESSAGE_PREFIX, action .. ":" .. account, "GUILD")
+    end
+end
+
+local function BeginPendingStateSync()
+    if pendingButton then
+        pendingButton.pending = false
+        pendingButton.pendingRemote = false
+        SetButtonColor(pendingButton, COLORS.disabled)
+        pendingButton = nil
+    end
+
+    if not hasOfficerChatAccess or not IsInGuild() then
+        ClearSavedPendingAccount()
+        pendingStateSync = nil
+        return
+    end
+
+    local token = tostring(math.floor(GetTime() * 1000)) .. tostring(math.random(100000, 999999))
+    pendingStateSync = {
+        token = token,
+        candidate = WarehouseAssistantCharDB.pendingAccount,
+        responses = {},
+        elapsed = 0,
+    }
+    if SendAddonMessage then
+        pcall(SendAddonMessage, ADDON_MESSAGE_PREFIX, "QUERY:" .. token, "GUILD")
+    end
+end
+
+local function FinishPendingStateSync()
+    local sync = pendingStateSync
+    if not sync then
+        return
+    end
+    pendingStateSync = nil
+
+    local account
+    local restoredLocalRequest = false
+    if sync.liveAccount then
+        if sync.liveAccount ~= "NONE" then
+            account = sync.liveAccount
+            restoredLocalRequest = account == sync.candidate
+        end
+    elseif sync.candidate and sync.responses[sync.candidate] then
+        account = sync.candidate
+        restoredLocalRequest = true
+    else
+        for responseAccount in pairs(sync.responses) do
+            if responseAccount ~= "NONE" then
+                account = responseAccount
+                break
+            end
+        end
+    end
+
+    if not restoredLocalRequest then
+        ClearSavedPendingAccount()
+    else
+        WarehouseAssistantCharDB.pendingAccount = account
+    end
+
+    local button = account and frame.buttons[account]
+    if not button then
+        return
+    end
+
+    if pendingButton and pendingButton ~= button then
+        pendingButton.pending = false
+        pendingButton.pendingRemote = false
+        SetButtonColor(pendingButton, COLORS.disabled)
+    end
+
+    if button.characterOnline then
+        button.pending = false
+        button.pendingRemote = false
+        pendingButton = nil
+        ClearSavedPendingAccount()
+        SetButtonColor(button, COLORS.enabled)
+    else
+        button.pending = true
+        button.pendingRemote = not restoredLocalRequest
+        button.blinkElapsed = 0
+        button.blinkBright = false
+        button.pendingCancelName = button.chatName or button.label
+        pendingButton = button
     end
 end
 
@@ -148,6 +240,10 @@ local function UpdateOfficerChatAccess()
         SetButtonColor(pendingButton, COLORS.disabled)
         pendingButton = nil
     end
+    if not hasOfficerChatAccess then
+        ClearSavedPendingAccount()
+        pendingStateSync = nil
+    end
 
 end
 
@@ -159,6 +255,8 @@ local function HandleAccountClick(button, cancelName, destinationName)
     if button.characterOnline then
         return
     end
+
+    pendingStateSync = nil
 
     local previousButton = pendingButton
     local message
@@ -178,6 +276,7 @@ local function HandleAccountClick(button, cancelName, destinationName)
     button.blinkBright = false
     button.pendingCancelName = cancelName
     pendingButton = button
+    WarehouseAssistantCharDB.pendingAccount = button.account
 
     SendChatMessage(message, "OFFICER")
 
@@ -193,6 +292,8 @@ local function HandleButtonMouseClick(button, mouseButton, cancelName, destinati
         if hasOfficerChatAccess and pendingButton == button then
             button.pending = false
             pendingButton = nil
+            ClearSavedPendingAccount()
+            pendingStateSync = nil
             SetButtonColor(button, COLORS.disabled)
             SendChatMessage("Отмена захода на " .. button.pendingCancelName, "OFFICER")
             BroadcastPendingState("CLEAR", button.account)
@@ -257,10 +358,14 @@ local function UpdateButton(button, characters, guildMembers)
     button.characterOnline = characterOnline
 
     if characterOnline then
+        local wasRemotePending = button.pendingRemote
         button.pending = false
         button.pendingRemote = false
         if pendingButton == button then
             pendingButton = nil
+            if not wasRemotePending then
+                ClearSavedPendingAccount()
+            end
             BroadcastPendingState("CLEAR", button.account)
         end
         SetButtonColor(button, COLORS.enabled)
@@ -310,6 +415,7 @@ frame:RegisterEvent("GUILD_ROSTER_UPDATE")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("PLAYER_GUILD_UPDATE")
 frame:RegisterEvent("CHAT_MSG_ADDON")
+frame:RegisterEvent("PLAYER_LOGOUT")
 
 frame:SetScript("OnEvent", function(self, event, ...)
     if event == "PLAYER_ENTERING_WORLD" then
@@ -318,6 +424,10 @@ frame:SetScript("OnEvent", function(self, event, ...)
             GuildRoster()
         end
         CheckGuildRoster()
+        if pendingStateNeedsSync then
+            pendingStateNeedsSync = false
+            BeginPendingStateSync()
+        end
     elseif event == "PLAYER_GUILD_UPDATE" then
         UpdateOfficerChatAccess()
         if IsInGuild() then
@@ -338,6 +448,21 @@ frame:SetScript("OnEvent", function(self, event, ...)
             return
         end
 
+        local queryToken = message:match("^QUERY:(%d+)$")
+        if queryToken then
+            local account = pendingButton and pendingButton.account or "NONE"
+            if SendAddonMessage then
+                pcall(SendAddonMessage, ADDON_MESSAGE_PREFIX, "STATE:" .. queryToken .. ":" .. account, "GUILD")
+            end
+            return
+        end
+
+        local stateToken, stateAccount = message:match("^STATE:(%d+):([%w]+)$")
+        if stateToken and pendingStateSync and stateToken == pendingStateSync.token then
+            pendingStateSync.responses[stateAccount] = true
+            return
+        end
+
         local action, account = message:match("^(%u+):([%w%d]+)$")
         local button = account and frame.buttons[account]
         if not button then
@@ -345,6 +470,12 @@ frame:SetScript("OnEvent", function(self, event, ...)
         end
 
         if action == "SET" then
+            if pendingStateSync then
+                pendingStateSync.liveAccount = account
+            end
+            if not pendingStateSync then
+                ClearSavedPendingAccount()
+            end
             if pendingButton then
                 pendingButton.pending = false
                 pendingButton.pendingRemote = false
@@ -364,15 +495,31 @@ frame:SetScript("OnEvent", function(self, event, ...)
                 SetButtonColor(button, COLORS.enabled)
             end
         elseif action == "CLEAR" and pendingButton == button then
+            if pendingStateSync then
+                pendingStateSync.liveAccount = "NONE"
+            else
+                ClearSavedPendingAccount()
+            end
             button.pending = false
             button.pendingRemote = false
             pendingButton = nil
             SetButtonColor(button, COLORS.disabled)
+        elseif action == "CLEAR" and pendingStateSync and pendingStateSync.candidate == account then
+            pendingStateSync.liveAccount = "NONE"
         end
+    elseif event == "PLAYER_LOGOUT" then
+        pendingStateNeedsSync = true
     end
 end)
 
 frame:SetScript("OnUpdate", function(self, elapsed)
+    if pendingStateSync then
+        pendingStateSync.elapsed = pendingStateSync.elapsed + elapsed
+        if pendingStateSync.elapsed >= 1.25 then
+            FinishPendingStateSync()
+        end
+    end
+
     for _, button in pairs(self.buttons) do
         if button.pending then
             button.blinkElapsed = (button.blinkElapsed or 0) + elapsed

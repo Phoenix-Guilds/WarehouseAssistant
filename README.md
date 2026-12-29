@@ -19,7 +19,7 @@
 
 ## Интеграция с другими аддонами
 
-После загрузки `WarehouseAssistant` его версия доступна в глобальной строковой переменной `WarehouseAssistant_Version` (например, `"2.1.16"`). Другой аддон может читать её после события `ADDON_LOADED` с именем `WarehouseAssistant`.
+После загрузки `WarehouseAssistant` его версия доступна в глобальной строковой переменной `WarehouseAssistant_Version` (например, `"2.1.17"`). Другой аддон может читать её после события `ADDON_LOADED` с именем `WarehouseAssistant`.
 
 ## Установка
 

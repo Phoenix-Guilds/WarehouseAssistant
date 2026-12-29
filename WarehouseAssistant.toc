@@ -1,9 +1,10 @@
 ## Interface: 30300
-## Title: WarehouseAssistant |cff7fff7f v2.1.16|r
+## Title: WarehouseAssistant |cff7fff7f v2.1.17|r
 ## Notes: Addon for monitoring online accounts of warehouse assistants.
 ## Author: Volodymyr Buinov
-## Version: 2.1.16
+## Version: 2.1.17
 ## SavedVariables: WarehouseAssistantDB
+## SavedVariablesPerCharacter: WarehouseAssistantCharDB
 
 Data.lua
 WarehouseAssistant.lua
