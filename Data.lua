@@ -1,4 +1,4 @@
-WarehouseAssistant_Version = "2.1.18"
+WarehouseAssistant_Version = "2.1.19"
 
 WA_AccountCharacters = {  
     ["01"] = {"Каменюшка", "Медяшка", "Дробяшка", "Шмоточка", "Ювелирная", "Пуляша", "Инженерная", "Стартовая"},  

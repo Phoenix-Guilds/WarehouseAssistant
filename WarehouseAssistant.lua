@@ -150,11 +150,31 @@ local function ClearSavedPendingAccount()
     WarehouseAssistantCharDB.pendingAccount = nil
 end
 
-local function BroadcastPendingState(action, account)
-    local owner = UnitName("player")
+local function BroadcastPendingState(action, account, ownerOverride)
+    local owner = ownerOverride or UnitName("player")
     if hasOfficerChatAccess and IsInGuild() and owner and SendAddonMessage then
         -- Addon sync must never prevent the actual officer-chat command from being sent.
         pcall(SendAddonMessage, ADDON_MESSAGE_PREFIX, action .. ":" .. owner .. ":" .. account, "GUILD")
+    end
+end
+
+local function ClearOnlinePendingOwners(button)
+    if not button.characterOnline then
+        return
+    end
+
+    if button.pendingLocal then
+        button.pendingLocal = false
+        if localPendingButton == button then
+            localPendingButton = nil
+        end
+        ClearSavedPendingAccount()
+        BroadcastPendingState("CLEAR", button.account)
+    end
+
+    for owner in pairs(button.pendingOwners) do
+        button.pendingOwners[owner] = nil
+        BroadcastPendingState("CLEAR", button.account, owner)
     end
 end
 
@@ -233,6 +253,7 @@ local function FinishPendingStateSync()
     end
 
     for _, button in pairs(frame.buttons) do
+        ClearOnlinePendingOwners(button)
         RefreshPendingButton(button, button.pending)
     end
 end
@@ -367,15 +388,7 @@ end
 local function UpdateButton(button, characters, guildMembers)
     local characterOnline = FindOnlineCharacter(characters, guildMembers)
     button.characterOnline = characterOnline
-
-    if characterOnline then
-        if localPendingButton == button then
-            button.pendingLocal = false
-            localPendingButton = nil
-            ClearSavedPendingAccount()
-            BroadcastPendingState("CLEAR", button.account)
-        end
-    end
+    ClearOnlinePendingOwners(button)
     RefreshPendingButton(button)
 
     if button.showOnlineName then
